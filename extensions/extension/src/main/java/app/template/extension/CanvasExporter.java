@@ -97,6 +97,86 @@ public final class CanvasExporter {
         finally { bmp.recycle(); }
     }
 
+    /**
+     * Copies a publicly playable, already-cached BitChord Canvas video into
+     * the share directory. This intentionally does NOT attempt to decrypt,
+     * record app playback, reuse cookies, or extract audio from paid streams.
+     *
+     * Works for a progressive MP4 URL. HLS/DASH and protected streams
+     * gracefully fall back to the generated album-art animation.
+     */
+    public static File realCanvasMp4(Context context, CanvasCacheBridge.CanvasClip clip) throws Exception {
+        if (clip == null) throw new Exception("No cached canvas");
+        Exception failure = null;
+        for (String url : new String[]{clip.url, clip.fallback}) {
+            if (url == null) continue;
+            File target = output(context, "mp4");
+            java.net.HttpURLConnection connection = null;
+            try {
+                String current = url;
+                for (int redirects = 0; redirects < 5; redirects++) {
+                    java.net.URI uri = new java.net.URI(current);
+                    if (!"https".equalsIgnoreCase(uri.getScheme())
+                            || uri.getHost() == null) throw new Exception("Invalid Canvas URL");
+                    connection = (java.net.HttpURLConnection) new java.net.URL(current).openConnection();
+                    connection.setInstanceFollowRedirects(false);
+                    connection.setConnectTimeout(6500);
+                    connection.setReadTimeout(12000);
+                    int response = connection.getResponseCode();
+                    if (response >= 300 && response < 400) {
+                        String next = connection.getHeaderField("Location");
+                        if (next == null) throw new Exception("Canvas redirect without location");
+                        current = uri.resolve(next).toString();
+                        connection.disconnect();
+                        connection = null;
+                        continue;
+                    }
+                    if (response != 200) throw new Exception("Canvas HTTP " + response);
+                    if (connection.getContentLengthLong() > 30_000_000) {
+                        throw new Exception("Canvas too large");
+                    }
+                    long bytes = 0;
+                    try (java.io.InputStream input = connection.getInputStream();
+                         FileOutputStream out = new FileOutputStream(target)) {
+                        byte[] buffer = new byte[65536];
+                        int n;
+                        while ((n = input.read(buffer)) != -1) {
+                            bytes += n;
+                            if (bytes > 30_000_000) throw new Exception("Canvas too large");
+                            out.write(buffer, 0, n);
+                        }
+                    }
+                    if (bytes < 64) throw new Exception("Canvas response empty");
+                    // MediaExtractor confirms we downloaded a playable video,
+                    // rather than HTML, HLS playlist, or an image masquerading as MP4.
+                    android.media.MediaExtractor media = new android.media.MediaExtractor();
+                    try {
+                        media.setDataSource(target.getAbsolutePath());
+                        boolean hasVideo = false;
+                        for (int i = 0; i < media.getTrackCount(); i++) {
+                            String mime = media.getTrackFormat(i).getString(MediaFormat.KEY_MIME);
+                            if (mime != null && mime.startsWith("video/")) {
+                                hasVideo = true;
+                                break;
+                            }
+                        }
+                        if (!hasVideo) throw new Exception("Canvas has no video stream");
+                    } finally {
+                        media.release();
+                    }
+                    return target;
+                }
+                throw new Exception("Too many canvas redirects");
+            } catch (Exception error) {
+                failure = error;
+                target.delete();
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }
+        throw failure == null ? new Exception("No playable canvas") : failure;
+    }
+
     public static File mp4(Context context, String title, Bitmap art) throws Exception {
         File target=output(context, "mp4");
         MediaCodec encoder=MediaCodec.createEncoderByType("video/avc");
