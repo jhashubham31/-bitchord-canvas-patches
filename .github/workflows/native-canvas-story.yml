@@ -53,11 +53,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK and command-line tools
+        uses: android-actions/setup-android@v3
       - name: Ensure Android SDK 37 is available
-        run: |
-          if [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
-            sdkmanager "platforms;android-37"
-          fi
+        run: sdkmanager --install 'platforms;android-37'
       - name: Build separate BitChord Dev app
         working-directory: bit-chord
         run: |
