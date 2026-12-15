@@ -42,17 +42,18 @@ public final class ShareInterceptor {
                     return;
                 }
                 String videoId = matcher.group(1);
+                CanvasCacheBridge.CanvasClip clip = CanvasCacheBridge.find(videoId);
                 new AlertDialog.Builder(context)
                     .setTitle("Share " + title)
                     .setItems(new CharSequence[]{
                         "Music card (PNG)",
-                        "Animated music story (MP4)",
+                        clip == null ? "Animated album-art story (MP4)" : "Share real Canvas video (MP4)",
                         "Original song link"
                     }, (dialog, selected) -> {
                         if (selected == 2) {
                             context.startActivity(originalChooser);
                         } else {
-                            exportAsync(context, originalChooser, title, videoId, selected == 1);
+                            exportAsync(context, title, videoId, selected == 1, clip);
                         }
                     }).setNegativeButton("Cancel", null).show();
             } catch (Exception exception) {
@@ -61,15 +62,28 @@ public final class ShareInterceptor {
         });
     }
 
-    private static void exportAsync(Context context, Intent chooser, String title, String videoId, boolean video) {
+    private static void exportAsync(Context context, String title, String videoId, boolean video, CanvasCacheBridge.CanvasClip clip) {
         Toast.makeText(context, "Preparing music story...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             Bitmap artwork = null;
             try {
                 artwork = loadArtwork(videoId);
-                java.io.File exported = video
-                    ? CanvasExporter.mp4(context, title, artwork)
-                    : CanvasExporter.png(context, title, artwork);
+                java.io.File exported;
+                if (!video) {
+                    exported = CanvasExporter.png(context, title, artwork);
+                } else if (clip != null) {
+                    // The actual video used as the app's Canvas, when a
+                    // progressive MP4 is available. Do not claim this is audio.
+                    try {
+                        exported = CanvasExporter.realCanvasMp4(context, clip);
+                    } catch (Exception unsupportedCanvas) {
+                        exported = CanvasExporter.mp4(context, title, artwork);
+                        new Handler(Looper.getMainLooper()).post(() ->
+                            Toast.makeText(context, "Canvas could not be exported; sharing animated artwork instead.", Toast.LENGTH_LONG).show());
+                    }
+                } else {
+                    exported = CanvasExporter.mp4(context, title, artwork);
+                }
                 final java.io.File file = exported;
                 new Handler(Looper.getMainLooper()).post(() -> {
                     try {
