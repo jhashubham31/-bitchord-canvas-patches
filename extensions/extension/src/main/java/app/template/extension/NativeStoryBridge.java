@@ -103,7 +103,7 @@ public final class NativeStoryBridge {
             // This host version represents an excerpt as a list of timed lines.
             // A zero-width marker supplies timing without displaying lyric text.
             Constructor<?> lineCtor = lineClass.getConstructor(String.class, String.class, Long.class, Long.class, timingClass, int.class);
-            Object line = lineCtor.newInstance(MARKER, null, Long.valueOf(start), Long.valueOf(end), null, 0);
+            Object line = lineCtor.newInstance(MARKER, null, Long.valueOf(start), Long.valueOf(end), null, 4); // DEX default-mask bit 4: isGap=false
             Constructor<?> requestCtor = requestClass.getConstructor(current.getClass(), String.class, List.class, bitmapClass);
             String cover = (String) current.getClass().getField("thumbnailUrl").get(current);
             Object request = requestCtor.newInstance(current, cover, Collections.singletonList(line), null);
