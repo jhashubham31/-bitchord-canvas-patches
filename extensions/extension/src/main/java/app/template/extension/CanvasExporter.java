@@ -18,7 +18,6 @@ import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.media.Image;
 import android.net.Uri;
-import androidx.core.content.FileProvider;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -195,7 +194,14 @@ public final class CanvasExporter {
     }
 
     public static void share(Context context,File file) {
-        Uri uri=FileProvider.getUriForFile(context, context.getPackageName()+".fileprovider", file);
+        Uri uri; 
+        try {
+            Class<?> provider = Class.forName("androidx.core.content.FileProvider");
+            uri = (Uri) provider.getMethod("getUriForFile", Context.class, String.class, File.class)
+                .invoke(null, context, context.getPackageName()+".fileprovider", file);
+        } catch (Exception e) {
+            throw new IllegalStateException("Host app FileProvider unavailable", e);
+        }
         Intent send=new Intent(Intent.ACTION_SEND);
         send.setType(file.getName().endsWith(".mp4") ? "video/mp4" : "image/png");
         send.putExtra(Intent.EXTRA_STREAM, uri);
