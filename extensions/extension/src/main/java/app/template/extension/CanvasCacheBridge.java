@@ -55,12 +55,18 @@ public final class CanvasCacheBridge {
 
                     Object entry = item.getValue();
                     if (entry == null) continue;
+                    // Identify the CanvasArtwork by the actual provider enum, not
+                    // by its Java class/field name (which R8 can rename).
+                    // Never export an Apple, Tidal or community video as Spotify.
                     Object artwork = null;
                     for (Field field : entry.getClass().getDeclaredFields()) {
-                        if (!field.getType().getName().endsWith(".CanvasArtwork")) continue;
+                        if (field.getType().isPrimitive()) continue;
                         field.setAccessible(true);
-                        artwork = field.get(entry);
-                        break;
+                        Object candidate = field.get(entry);
+                        if (candidate != null && isSpotifyCanvas(candidate)) {
+                            artwork = candidate;
+                            break;
+                        }
                     }
                     if (artwork == null) continue;
 
@@ -68,7 +74,8 @@ public final class CanvasCacheBridge {
                     if (url == null) url = property(artwork, "getUrl", "url");
                     String fallback = property(artwork, "getFallbackUrl", "fallbackUrl");
                     if (url == null) {
-                        // R8 may rename getters and fields; identify HTTP URLs by value.
+                        // Obfuscated property methods/fields: fallback is a
+                        // URL-valued field from the *verified Spotify* artwork.
                         for (Field field : artwork.getClass().getDeclaredFields()) {
                             if (field.getType() != String.class) continue;
                             field.setAccessible(true);
@@ -90,6 +97,25 @@ public final class CanvasCacheBridge {
             // BitChord may change/obfuscate these implementation details.
         }
         return null;
+    }
+
+    private static boolean isSpotifyCanvas(Object artwork) {
+        try {
+            Method getter = artwork.getClass().getMethod("getSource");
+            Object value = getter.invoke(artwork);
+            if (value instanceof Enum)
+                return "SPOTIFY".equals(((Enum<?>) value).name());
+        } catch (ReflectiveOperationException ignored) { }
+        for (Field field : artwork.getClass().getDeclaredFields()) {
+            if (!field.getType().isEnum()) continue;
+            try {
+                field.setAccessible(true);
+                Object source = field.get(artwork);
+                if (source instanceof Enum &&
+                    "SPOTIFY".equals(((Enum<?>) source).name())) return true;
+            } catch (ReflectiveOperationException | RuntimeException ignored) { }
+        }
+        return false;
     }
 
     private static boolean safeHttp(String url) {
