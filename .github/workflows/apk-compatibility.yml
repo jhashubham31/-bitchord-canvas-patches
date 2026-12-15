@@ -68,6 +68,26 @@ jobs:
                   assert x in all_data, f'Injected class missing: {x}'
               print('Patched APK container valid and extension classes found')
           PY
+      - name: Android emulator launch smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: |
+            adb install -r /tmp/BitChord-v1.10.1-patched.apk
+            adb shell monkey -p com.music.bitchord 1
+            sleep 15
+            adb shell pidof com.music.bitchord
+            adb logcat -d -s AndroidRuntime:E > /tmp/bitchord-runtime-errors.txt
+            if grep -q 'FATAL EXCEPTION' /tmp/bitchord-runtime-errors.txt; then
+              cat /tmp/bitchord-runtime-errors.txt
+              exit 1
+            fi
+            echo "Patched BitChord launched on Android emulator without observed fatal exception."
       - name: Upload diagnostic log only on failure
         if: failure()
         uses: actions/upload-artifact@v4
