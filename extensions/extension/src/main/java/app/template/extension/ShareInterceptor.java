@@ -47,7 +47,7 @@ public final class ShareInterceptor {
                     .setTitle("Share " + title)
                     .setItems(new CharSequence[]{
                         "Music card (PNG)",
-                        clip == null ? "Animated album-art story (MP4)" : "Share real Canvas video (MP4)",
+                        clip == null ? "Animated album-art story (MP4)" : "Share Spotify Canvas (MP4)",
                         "Original song link"
                     }, (dialog, selected) -> {
                         if (selected == 2) {
@@ -74,13 +74,10 @@ public final class ShareInterceptor {
                 } else if (clip != null) {
                     // The actual video used as the app's Canvas, when a
                     // progressive MP4 is available. Do not claim this is audio.
-                    try {
-                        exported = CanvasExporter.realCanvasMp4(context, clip);
-                    } catch (Exception unsupportedCanvas) {
-                        exported = CanvasExporter.mp4(context, title, artwork);
-                        new Handler(Looper.getMainLooper()).post(() ->
-                            Toast.makeText(context, "Canvas could not be exported; sharing animated artwork instead.", Toast.LENGTH_LONG).show());
-                    }
+                    // Do NOT silently substitute generated album art after the
+                    // user specifically selected the genuine Spotify Canvas.
+                    // A failed export is reported as a failure instead.
+                    exported = CanvasExporter.realCanvasMp4(context, clip);
                 } else {
                     exported = CanvasExporter.mp4(context, title, artwork);
                 }
@@ -94,7 +91,8 @@ public final class ShareInterceptor {
                 });
             } catch (Exception exception) {
                 new Handler(Looper.getMainLooper()).post(() -> {
-                    Toast.makeText(context, "Story export failed. Use Share song link instead.", Toast.LENGTH_LONG).show();
+                    Toast.makeText(context, clip != null && video
+                        ? "Could not export this Spotify Canvas; try PNG or song link."\n                        : "Story export failed. Try PNG or song link.", Toast.LENGTH_LONG).show();
                 });
             } finally {
                 if (artwork != null && !artwork.isRecycled()) artwork.recycle();
