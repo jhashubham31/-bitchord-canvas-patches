@@ -23,9 +23,20 @@ public final class CanvasCacheBridge {
             Object cacheValue = null;
             for (Field possible : repository.getDeclaredFields()) {
                 if (!Map.class.isAssignableFrom(possible.getType())) continue;
+                if (!java.lang.reflect.Modifier.isStatic(possible.getModifiers())) continue;
                 possible.setAccessible(true);
                 Object candidate = possible.get(null);
-                if (candidate instanceof Map) { cacheValue = candidate; break; }
+                if (candidate instanceof Map) {
+                    Map<?, ?> possibleCache = (Map<?, ?>) candidate;
+                    boolean hasSongEntry = false;
+                    for (Object key : possibleCache.keySet()) {
+                        if (key instanceof String && ((String) key).startsWith("song|" + videoId + "|")) {
+                            hasSongEntry = true;
+                            break;
+                        }
+                    }
+                    if (hasSongEntry) { cacheValue = candidate; break; }
+                }
             }
             if (!(cacheValue instanceof Map)) return null;
 
