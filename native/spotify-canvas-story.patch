@@ -1,0 +1,256 @@
+--- a/app/src/main/java/com/music/bitchord/MainActivity.kt
++++ b/app/src/main/java/com/music/bitchord/MainActivity.kt
+@@ -748,0 +749,2 @@
++    // "Share canvas" in the player's ⋯ menu: a one-shot request the player takes.
++    var canvasShareRequested by remember { mutableStateOf(false) }
+@@ -2993,0 +2996,2 @@
++            canvasShareRequested = canvasShareRequested,
++            onCanvasShareHandled = { canvasShareRequested = false },
+@@ -4981,0 +4986,12 @@
++                // Offered only once the player has a canvas for this song.
++                onShareCanvas = if (
++                    fromPlayer && !fromQueue &&
++                    com.music.bitchord.data.canvas.CanvasRepository.cached(song) != null
++                ) {
++                    {
++                        songActions = null
++                        canvasShareRequested = true
++                    }
++                } else {
++                    null
++                },
+--- a/app/src/main/java/com/music/bitchord/ui/components/SongActionsMenu.kt
++++ b/app/src/main/java/com/music/bitchord/ui/components/SongActionsMenu.kt
+@@ -181,0 +182,2 @@
++    /** Opens the share sheet for this song's animated canvas, with no lyrics. The player's menu only. */
++    onShareCanvas: (() -> Unit)? = null,
+@@ -403 +405 @@
+-        if (showSleepTimer || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null) {
++        if (showSleepTimer || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null || onShareCanvas != null) {
+@@ -429,0 +432,8 @@
++                    accent = palette.accent,
++                    onClick = it,
++                )
++            }
++            onShareCanvas?.let {
++                ActionRow(
++                    icon = SfIcons.Share,
++                    label = stringResource(R.string.share_canvas),
+--- a/app/src/main/java/com/music/bitchord/ui/player/AndroidLyricsShareSheet.kt
++++ b/app/src/main/java/com/music/bitchord/ui/player/AndroidLyricsShareSheet.kt
+@@ -125 +125,6 @@
+-    var background by remember(request) { mutableStateOf(ShareBackground.GRADIENT) }
++    // A Spotify Canvas story must use the actual Spotify-source clip. Never
++    // automatically replace it with Apple/community motion or generated art.
++    val canvasOnly = request.isCanvasOnly
++    var background by remember(request) {
++        mutableStateOf(if (canvasOnly) ShareBackground.SPOTIFY else ShareBackground.GRADIENT)
++    }
+@@ -136 +141 @@
+-    val timeline = remember(request) { shareTimeline(request.lines) }
++    val timeline = remember(request, clip != null) { requestTimeline(request, hasClip = clip != null) }
+@@ -138 +143 @@
+-    val videoPossible = timeline != null || clips.isNotEmpty()
++    val videoPossible = if (canvasOnly) CanvasSource.SPOTIFY in clips else timeline != null || clips.isNotEmpty()
+@@ -148 +153 @@
+-    LaunchedEffect(request, story, showLogo, background, asVideo) {
++    LaunchedEffect(request, story, showLogo, background, asVideo, clip) {
+@@ -184 +189 @@
+-        title = stringResource(R.string.lyrics_share_title),
++        title = stringResource(if (canvasOnly) R.string.share_canvas_title else R.string.lyrics_share_title),
+@@ -197 +202 @@
+-                text = stringResource(R.string.lyrics_share_description),
++                text = stringResource(if (canvasOnly) R.string.share_canvas_description else R.string.lyrics_share_description),
+@@ -217 +222,9 @@
+-            if (asVideo && videoPossible) {
++            if (canvasOnly && CanvasSource.SPOTIFY !in clips) {
++                Text(
++                    text = stringResource(R.string.share_canvas_unavailable),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = Color.White.copy(alpha = 0.7f),
++                )
++            }
++
++            if (!canvasOnly && asVideo && videoPossible) {
+@@ -264 +277 @@
+-                        modifier = Modifier.matchParentSize().blur(PREVIEW_BLUR),
++                        modifier = Modifier.matchParentSize().blur(if (canvasOnly) 0.dp else PREVIEW_BLUR),
+@@ -267,2 +280,5 @@
+-                    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = CLIP_SCRIM)))
+-                    CardPreview(painter, bitmap, timeline.takeIf { isVideo }, Modifier.matchParentSize())
++                    // None for a canvas-only share, which the export leaves as it is.
++                    if (!canvasOnly) {
++                        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = CLIP_SCRIM)))
++                    }
++                    CardPreview(painter, bitmap, timeline.takeIf { isVideo && !canvasOnly }, Modifier.matchParentSize())
+@@ -273 +289 @@
+-                    CardPreview(painter, bitmap, timeline.takeIf { isVideo }, Modifier.matchParentSize())
++                    CardPreview(painter, bitmap, timeline.takeIf { isVideo && !canvasOnly }, Modifier.matchParentSize())
+@@ -278,13 +294,17 @@
+-            // Opens as a story; this switches between the two shapes.
+-            ShareAction(
+-                label = stringResource(if (story) R.string.lyrics_share_story_revert else R.string.lyrics_share_story),
+-                icon = if (story) Icons.Rounded.Image else ImageVector.vectorResource(R.drawable.ic_instagram),
+-                accent = false,
+-                enabled = image != null,
+-                plainFill = PlainFill,
+-                modifier = Modifier.fillMaxWidth(),
+-                onClick = {
+-                    haptics.play(Haptic.Tap)
+-                    story = !story
+-                },
+-            )
++            // Opens as a story; this switches between the two shapes. A
++            // canvas-only share is always a story: with no words the other
++            // shape is only a thin strip.
++            if (!canvasOnly) {
++                ShareAction(
++                    label = stringResource(if (story) R.string.lyrics_share_story_revert else R.string.lyrics_share_story),
++                    icon = if (story) Icons.Rounded.Image else ImageVector.vectorResource(R.drawable.ic_instagram),
++                    accent = false,
++                    enabled = image != null,
++                    plainFill = PlainFill,
++                    modifier = Modifier.fillMaxWidth(),
++                    onClick = {
++                        haptics.play(Haptic.Tap)
++                        story = !story
++                    },
++                )
++            }
+@@ -401 +421,6 @@
+-                                        Intent.createChooser(send, context.getString(R.string.share_your_lyrics)),
++                                        Intent.createChooser(
++                                            send,
++                                            context.getString(
++                                                if (canvasOnly) R.string.share_canvas_title else R.string.share_your_lyrics,
++                                            ),
++                                        ),
+--- a/app/src/main/java/com/music/bitchord/ui/player/LyricsShareCard.kt
++++ b/app/src/main/java/com/music/bitchord/ui/player/LyricsShareCard.kt
+@@ -211 +211,8 @@
+-    val top = (height - panelH) / 2f
++    // With words the panel sits in the middle. A canvas-only card is just the
++    // credit, so it drops to the lower part of the frame and leaves the clip
++    // clear — above the area a story app covers with its own reply bar.
++    val top = if (card.lines.isEmpty()) {
++        height - panelH - CANVAS_ONLY_BOTTOM_MARGIN
++    } else {
++        (height - panelH) / 2f
++    }
+@@ -915,0 +923,3 @@
++    // A canvas-only share has no words: no rows and no height, so the card is
++    // just the song's credit (see layoutCard and layoutStory).
++    if (lines.isEmpty()) return Plan(emptyList(), 0f, width)
+@@ -1186,0 +1197,3 @@
++
++/** Space under a canvas-only story's credit panel, clear of a story app's reply bar. */
++private const val CANVAS_ONLY_BOTTOM_MARGIN = 260f
+--- a/app/src/main/java/com/music/bitchord/ui/player/LyricsShareVideo.kt
++++ b/app/src/main/java/com/music/bitchord/ui/player/LyricsShareVideo.kt
+@@ -128,0 +129,21 @@
++ * The timeline [request] plays on: its lines' own when it has lines, and for a
++ * canvas-only share (no lines) a [CANVAS_SHARE_MS] stretch of the song from
++ * where the listener was — the audio under the clip, as in Spotify's share.
++ *
++ * A canvas-only share with no clip to put it under ([hasClip] false) has no
++ * timeline: it is the still card, like unsynced lyrics.
++ */
++internal fun requestTimeline(request: LyricsShareRequest, hasClip: Boolean): ShareTimeline? {
++    if (!request.isCanvasOnly) return shareTimeline(request.lines)
++    val start = request.clipStartMs ?: return null
++    if (!hasClip) return null
++    val end = minOf(start + CANVAS_SHARE_MS, request.clipEndMs ?: Long.MAX_VALUE)
++    if (end <= start) return null
++    return ShareTimeline(
++        segments = listOf(start to end),
++        windows = emptyList(),
++        durationMs = end - start,
++    )
++}
++
++/**
+@@ -157 +178 @@
+-    val timeline = shareTimeline(request.lines)
++    val timeline = requestTimeline(request, hasClip = clip != null)
+@@ -161 +182,2 @@
+-    val overlay = SyncedOverlay(painter, timeline, width, height)
++    // A canvas-only card has nothing to animate, so it is drawn once.
++    val overlay = SyncedOverlay(painter, timeline.takeUnless { request.isCanvasOnly }, width, height)
+@@ -205 +227 @@
+-                .setEffects(clipEffects(width, height))
++                .setEffects(if (request.isCanvasOnly) sharpClipEffects(width, height) else clipEffects(width, height))
+@@ -227,0 +250,7 @@
++
++/**
++ * The clip as it is, cropped to the frame: a canvas-only share has no words to
++ * keep legible, so the clip is not blurred or dimmed.
++ */
++@androidx.annotation.OptIn(UnstableApi::class)
++private fun sharpClipEffects(width: Int, height: Int) = Effects(emptyList(), listOf(fit(width, height)))
+@@ -548,0 +578,3 @@
++/** How much of the song plays under a canvas-only share. */
++private const val CANVAS_SHARE_MS = 15_000L
++
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -815,0 +816,4 @@
++    <string name="share_canvas">Share canvas</string>
++    <string name="share_canvas_title">Share canvas</string>
++    <string name="share_canvas_description">Share the song\'s actual Spotify Canvas as a Story, with audio when available, or share its music card as an image.</string>
++    <string name="share_canvas_unavailable">Waiting for a Spotify Canvas, or this track has none. The image option is still available.</string>
+--- a/sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui/player/LyricsShare.kt
++++ b/sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui/player/LyricsShare.kt
+@@ -92,0 +93,7 @@
++    /**
++     * For a canvas-only share (no [lines]): where in the track its audio starts —
++     * the playhead when the share was opened. Null means a silent video.
++     */
++    val clipStartMs: Long? = null,
++    /** Optional track end, so the requested excerpt never overruns a known song duration. */
++    val clipEndMs: Long? = null,
+@@ -93,0 +101,7 @@
++
++/**
++ * A share with no lyric lines: the song's animated canvas (or its card) on its
++ * own, opened from the player's menu instead of from the lyrics panel.
++ */
++val LyricsShareRequest.isCanvasOnly: Boolean
++    get() = lines.isEmpty() && clipStartMs != null
+--- a/sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui/player/NowPlayingScreen.kt
++++ b/sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui/player/NowPlayingScreen.kt
+@@ -962,0 +963,7 @@
++    /**
++     * Set by the ⋯ menu's "Share canvas": opens the share sheet for this song
++     * with no lyric lines. The player calls [onCanvasShareHandled] once it has
++     * taken the request, so the flag is a one-shot.
++     */
++    canvasShareRequested: Boolean = false,
++    onCanvasShareHandled: () -> Unit = {},
+@@ -1334,0 +1342,27 @@
++    // "Share canvas" from the ⋯ menu: the same sheet as a lyrics share, opened
++    // with no lines. Its audio starts where the listener is now.
++    val currentCanvasShareHandled by rememberUpdatedState(onCanvasShareHandled)
++    LaunchedEffect(canvasShareRequested) {
++        if (!canvasShareRequested) return@LaunchedEffect
++        // Capture before consuming the flag: changing a LaunchedEffect key
++        // may cancel its coroutine while the backdrop is being captured.
++        try {
++            if (lyricsShareEnabled) {
++                val start = position.positionMs.coerceAtLeast(0L).let { current ->
++                    if (durationMs > 0L) current.coerceAtMost((durationMs - 15_000L).coerceAtLeast(0L))
++                    else current
++                }
++                val backdrop = runCatching { backdropLayer.toImageBitmap() }.getOrNull()
++                lyricsShare = LyricsShareRequest(
++                    song = song,
++                    artworkUrl = remoteArt,
++                    lines = emptyList(),
++                    backdrop = backdrop,
++                    clipStartMs = start,
++                    clipEndMs = durationMs.takeIf { it > 0L },
++                )
++            }
++        } finally {
++            currentCanvasShareHandled()
++        }
++    }
