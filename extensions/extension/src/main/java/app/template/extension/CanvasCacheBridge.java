@@ -20,9 +20,13 @@ public final class CanvasCacheBridge {
         if (videoId == null || !videoId.matches("[A-Za-z0-9_-]{6,20}")) return null;
         try {
             Class<?> repository = Class.forName("com.music.bitchord.data.canvas.CanvasRepository");
-            Field cacheField = repository.getDeclaredField("cache");
-            cacheField.setAccessible(true);
-            Object cacheValue = cacheField.get(null);
+            Object cacheValue = null;
+            for (Field possible : repository.getDeclaredFields()) {
+                if (!Map.class.isAssignableFrom(possible.getType())) continue;
+                possible.setAccessible(true);
+                Object candidate = possible.get(null);
+                if (candidate instanceof Map) { cacheValue = candidate; break; }
+            }
             if (!(cacheValue instanceof Map)) return null;
 
             Map<?, ?> cache = (Map<?, ?>) cacheValue;
@@ -40,14 +44,30 @@ public final class CanvasCacheBridge {
 
                     Object entry = item.getValue();
                     if (entry == null) continue;
-                    Field artworkField = entry.getClass().getDeclaredField("artwork");
-                    artworkField.setAccessible(true);
-                    Object artwork = artworkField.get(entry);
+                    Object artwork = null;
+                    for (Field field : entry.getClass().getDeclaredFields()) {
+                        if (!field.getType().getName().endsWith(".CanvasArtwork")) continue;
+                        field.setAccessible(true);
+                        artwork = field.get(entry);
+                        break;
+                    }
                     if (artwork == null) continue;
 
-                    String url = property(artwork, "getPortraitUrl");
-                    if (url == null) url = property(artwork, "getUrl");
-                    String fallback = property(artwork, "getFallbackUrl");
+                    String url = property(artwork, "getPortraitUrl", "portraitUrl");
+                    if (url == null) url = property(artwork, "getUrl", "url");
+                    String fallback = property(artwork, "getFallbackUrl", "fallbackUrl");
+                    if (url == null) {
+                        // R8 may rename getters and fields; identify HTTP URLs by value.
+                        for (Field field : artwork.getClass().getDeclaredFields()) {
+                            if (field.getType() != String.class) continue;
+                            field.setAccessible(true);
+                            Object v = field.get(artwork);
+                            if (v instanceof String && safeHttp((String) v)) {
+                                url = (String) v;
+                                break;
+                            }
+                        }
+                    }
                     if (!safeHttp(url)) url = null;
                     if (!safeHttp(fallback)) fallback = null;
                     if (url == null) url = fallback;
@@ -69,10 +89,20 @@ public final class CanvasCacheBridge {
         } catch (Exception ignored) { return false; }
     }
 
-    private static String property(Object target, String getter) throws ReflectiveOperationException {
-        Method method = target.getClass().getMethod(getter);
-        Object val = method.invoke(target);
-        return val instanceof String && !((String) val).isEmpty() ? (String) val : null;
+    private static String property(Object target, String getter, String field) {
+        try {
+            Method method = target.getClass().getMethod(getter);
+            Object val = method.invoke(target);
+            if (val instanceof String && !((String) val).isEmpty()) return (String) val;
+        } catch (ReflectiveOperationException ignored) {}
+        try {
+            Field f = target.getClass().getDeclaredField(field);
+            f.setAccessible(true);
+            Object val = f.get(target);
+            return val instanceof String && !((String) val).isEmpty() ? (String) val : null;
+        } catch (ReflectiveOperationException ignored) {
+            return null;
+        }
     }
 
     public static final class CanvasClip {
