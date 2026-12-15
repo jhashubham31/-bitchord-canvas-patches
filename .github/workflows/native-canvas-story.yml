@@ -1,0 +1,83 @@
+name: Build native Spotify Canvas Story (dev APK)
+
+on:
+  push:
+    branches: [feature/native-canvas-story]
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-canvas-story.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-canvas-story-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Story integration
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout matching original BitChord source
+        uses: actions/checkout@v4
+        with:
+          repository: kushagrasinghx/BitChord
+          ref: 84e796cd9145d7e4f3ded092b40fcdda0d31b5b2
+          path: bit-chord
+          persist-credentials: false
+      - name: Verify and apply native source patch
+        working-directory: bit-chord
+        run: |
+          set -euo pipefail
+          git apply --unidiff-zero --check ../native/spotify-canvas-story.patch
+          git apply --unidiff-zero ../native/spotify-canvas-story.patch
+          sha256sum -c <<'HASHES'
+          faae17072924e8795970436da270c4cd41103d16f66302031125821897f6d53c  app/src/main/java/com/music/bitchord/MainActivity.kt
+          f46a63fc96efe22f27d29bf8a50226e6ec6392c08070405d9ad3689868052258  app/src/main/java/com/music/bitchord/ui/components/SongActionsMenu.kt
+          8522eb895f01a987b7c3ab248634e3196d68ad2583266a708f728d30193d2d47  app/src/main/java/com/music/bitchord/ui/player/AndroidLyricsShareSheet.kt
+          8a3ce5c9368e9966b60ae584280b008e4ff81ffe29a222130976294f0411c53c  app/src/main/java/com/music/bitchord/ui/player/LyricsShareCard.kt
+          2ee4b3d178b5b4ac9c4aaf286447b473a245b13ffebcb1af4d7f143042dced57  app/src/main/java/com/music/bitchord/ui/player/LyricsShareVideo.kt
+          8d24d4c9b5a043199a4af8fe56853759f6fca908d06d3d837259079d9e1bfb20  app/src/main/res/values/strings.xml
+          34db332373a44a10ef7fa4c3253f51882089a3840537c5aa9ea89aa0e65eaeec  sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui/player/LyricsShare.kt
+          6ce5641780b04dad15e0c1e1abb45be61140288f486382409fb19009057f5535  sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui/player/NowPlayingScreen.kt
+          HASHES
+          git diff --check
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Ensure Android SDK 37 is available
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
+            sdkmanager "platforms;android-37"
+          fi
+      - name: Build separate BitChord Dev app
+        working-directory: bit-chord
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDevDebug -Pbitchord.bundleWear=false --no-daemon
+      - name: Attach experimental APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-Dev-Native-Canvas-Story-EXPERIMENTAL
+          path: bit-chord/app/build/outputs/apk/dev/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Existing lyrics-share regression tests
+        working-directory: bit-chord
+        run: ./gradlew :app:testDevDebugUnitTest --tests 'com.music.bitchord.LyricsShareCardTest' -Pbitchord.bundleWear=false --no-daemon
+      - name: Attach test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-canvas-story-test-reports
+          path: bit-chord/app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
