@@ -38,6 +38,7 @@ jobs:
           if not assets: raise SystemExit('Missing Morphe Desktop -all.jar release asset')
           with open(os.environ['GITHUB_ENV'],'a') as f: f.write('MORPHE_JAR_URL='+assets[0]['browser_download_url']+'\n')
           PY
+          export MORPHE_JAR_URL="$(python3 -c 'import json; a=json.load(open("/tmp/morphe-release.json"))["assets"]; print(next(x["browser_download_url"] for x in a if x["name"].endswith("-all.jar")))')"
           curl --fail --location --retry 3 "$MORPHE_JAR_URL" -o morphe-desktop.jar
           curl --fail --location --retry 3 'https://github.com/kushagrasinghx/BitChord/releases/download/v1.10.1/BitChord-v1.10.1.apk' -o BitChord-v1.10.1.apk
           test "$(stat -c%s BitChord-v1.10.1.apk)" = "88591341"
