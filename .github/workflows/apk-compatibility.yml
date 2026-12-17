@@ -1,0 +1,113 @@
+name: Verify patch against official BitChord APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/bit-chord-canvas-share
+    paths:
+      - 'patches/**'
+      - 'extensions/**'
+      - 'settings.gradle.kts'
+      - 'gradle/**'
+      - '.github/workflows/apk-compatibility.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: morphe-native-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-patched-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build experimental patch
+        run: ./gradlew :patches:buildAndroid --no-daemon
+      - name: Get Morphe Desktop and BitChord v1.10.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/MorpheApp/morphe-desktop/releases/latest > /tmp/morphe-release.json
+          python3 - <<'PY'
+          import json,os
+          j=json.load(open('/tmp/morphe-release.json'))
+          assets=[a for a in j.get('assets',[]) if a['name'].endswith('-all.jar')]
+          if not assets: raise SystemExit('Missing Morphe Desktop -all.jar release asset')
+          with open(os.environ['GITHUB_ENV'],'a') as f: f.write('MORPHE_JAR_URL='+assets[0]['browser_download_url']+'\n')
+          PY
+          export MORPHE_JAR_URL="$(python3 -c 'import json; a=json.load(open("/tmp/morphe-release.json"))["assets"]; print(next(x["browser_download_url"] for x in a if x["name"].endswith("-all.jar")))')"
+          curl --fail --location --retry 3 "$MORPHE_JAR_URL" -o morphe-desktop.jar
+          curl --fail --location --retry 3 'https://github.com/kushagrasinghx/BitChord/releases/download/v1.10.1/BitChord-v1.10.1.apk' -o BitChord-v1.10.1.apk
+          test "$(stat -c%s BitChord-v1.10.1.apk)" = "88591341"
+      - name: Apply exact Canvas Share patch with Morphe Desktop
+        run: |
+          set -euo pipefail
+          PATCH=$(find patches/build/libs -maxdepth 1 -name '*.mpp' | head -1)
+          test -n "$PATCH"
+          java -Xmx6g -jar morphe-desktop.jar patch \
+            -p "$PATCH" \
+            --exclusive \
+            -e "BitChord Canvas Share (experimental)" \
+            -o /tmp/BitChord-v1.10.1-patched.apk \
+            BitChord-v1.10.1.apk \
+            2>&1 | tee /tmp/morphe-patch.log
+          test -s /tmp/BitChord-v1.10.1-patched.apk
+          python3 - <<'PY'
+          import zipfile
+          p='/tmp/BitChord-v1.10.1-patched.apk'
+          with zipfile.ZipFile(p) as z:
+              bad=z.testzip()
+              assert bad is None,f'Corrupt patched APK member: {bad}'
+              dex=[n for n in z.namelist() if n.endswith('.dex')]
+              assert dex, 'Patched APK missing DEX files'
+              all_data=b''.join(z.read(n) for n in dex)
+              for x in (b'NativeStoryBridge', b'bindShareState', b'preferredBackground', b'canExport', b'storyEffects'):
+                  assert x in all_data, f'Injected class missing: {x}'
+              print('Patched APK container valid and extension classes found')
+          PY
+      - name: Upload signed patched APK for on-device testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-v1.10.1-CanvasShare-EXPERIMENTAL
+          path: /tmp/BitChord-v1.10.1-patched.apk
+          if-no-files-found: error
+          retention-days: 1
+      - name: Android emulator launch smoke test
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: |
+            adb install -r /tmp/BitChord-v1.10.1-patched.apk
+            adb shell monkey -p com.music.bitchord 1
+            sleep 15
+            adb shell pidof com.music.bitchord
+            adb logcat -d -s AndroidRuntime:E > /tmp/bitchord-runtime-errors.txt
+            if grep -q 'FATAL EXCEPTION' /tmp/bitchord-runtime-errors.txt; then
+              cat /tmp/bitchord-runtime-errors.txt
+              exit 1
+            fi
+            echo "Patched BitChord launched on Android emulator without observed fatal exception."
+      - name: Upload diagnostic log only on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canvas-compatibility-debug-logs
+          path: /tmp/morphe-patch.log
+          retention-days: 3
+          if-no-files-found: ignore

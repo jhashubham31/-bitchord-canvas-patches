@@ -10,17 +10,17 @@ plugins {
     alias(libs.plugins.animalsniffer)
 }
 
-group = "app.template"
+group = "dev.jhashubham.bitchordcanvas"
 
 patches {
     // TODO: Update this section with your project details.
     about {
-        name = "UserXYZ Patches"
-        description = "Patches for apps I like"
-        source = "git@github.com:UserXYZ/morphe-patches.git"
-        author = "Awesome dev"
-        contact = "na"
-        website = "na"
+        name = "BitChord Canvas Share Patches"
+        description = "Experimental song card and animated story sharing for BitChord"
+        source = "https://github.com/jhashubham31/-bitchord-canvas-patches"
+        author = "jhashubham31"
+        contact = "https://github.com/jhashubham31"
+        website = "https://github.com/jhashubham31/-bitchord-canvas-patches"
         license = "GPLv3"
     }
 }

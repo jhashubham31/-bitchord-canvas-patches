@@ -2,8 +2,9 @@ rootProject.name = "morphe-patches-template"
 
 pluginManagement {
     repositories {
-        gradlePluginPortal()
         google()
+        mavenCentral()
+        gradlePluginPortal()
     }
 }
 
